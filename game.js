@@ -51,11 +51,25 @@ async function loadCommon() {
 function relearn() {
   Brain.forget();
   common.words.forEach(e => Brain.learnWord(e)); common.pairs.forEach(e => Brain.learnPair(e, true));
-  L.words = L.words.filter(e => Brain.learnWord(e)); L.pairs = L.pairs.filter(e => Brain.learnPair(e)); keepL();
+  L.words = L.words.filter(e => Brain.learnWord(e)); L.pairs = L.pairs.filter(e => Brain.learnPair(e)); keepL(); submitL();
+}
+/* この端末で教わった分を、中継サービス(ntfy.sh)に送る。GitHub Actionsが30分おきに集めて確認し、本体に組み込む。
+   中継の置き場所はだれでも読めて、12時間で消える。2日たっても組み込まれていなければ送り直す */
+const INBOX = REPO && 'https://ntfy.sh/' + REPO.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-learn';
+let sending = false;
+async function submitL() {
+  if (!INBOX || sending) return; sending = true;
+  let by = load('by', ''); if (!by) store('by', by = Math.random().toString(36).slice(2, 10));
+  try {
+    for (const e of [...L.words, ...L.pairs].filter(e => e.mine && !(Date.now() - e.sent < 1728e5)).slice(0, 20)) {
+      const r = await fetch(INBOX, { method: 'POST', body: JSON.stringify(e.w ? { by, w: e.w, why: e.why } : { by, a: e.a, b: e.b, why: e.why }) });
+      if (!r.ok) break; e.sent = Date.now(); keepL();
+    }
+  } catch {} finally { sending = false; }
 }
 const keepL = () => { L.pairs = L.pairs.slice(-500); L.words = L.words.slice(-200); store('learned', L); };
-function teachPair(a, b, why) { const e = { a, b, why, mine: 1 }; if (Brain.learnPair(e)) { L.pairs.push(e); keepL(); shareL({ pairs: [e], words: [] }); } }
-function teachWord(w, why) { const e = { w, why, mine: 1 }; if (!Brain.learnWord(e)) return false; L.words.push(e); keepL(); shareL({ pairs: [], words: [e] }); return true; }
+function teachPair(a, b, why) { const e = { a, b, why, mine: 1 }; if (Brain.learnPair(e)) { L.pairs.push(e); keepL(); shareL({ pairs: [e], words: [] }); submitL(); } }
+function teachWord(w, why) { const e = { w, why, mine: 1 }; if (!Brain.learnWord(e)) return false; L.words.push(e); keepL(); shareL({ pairs: [], words: [e] }); submitL(); return true; }
 /* 対戦相手と教わったことを交換する。届いた分も、自分で理解できたものだけ覚える */
 const shareL = (x = { pairs: L.pairs.slice(-150), words: L.words.slice(-60) }) => net.send({ t: 'learn', pairs: x.pairs.map(({ a, b, why }) => ({ a, b, why })), words: x.words.map(({ w, why }) => ({ w, why })) });
 async function takeL(m) {
@@ -460,23 +474,9 @@ function listL() {
   const row = (t, arr, e) => { const li = document.createElement('li'), s = document.createElement('span'), b = document.createElement('button'); s.textContent = t; b.textContent = '忘れる'; b.setAttribute('aria-label', t + 'を忘れる'); b.onclick = () => { arr.splice(arr.indexOf(e), 1); keepL(); if (Brain.ready()) relearn(); listL(); }; li.append(s, b); ul.append(li); };
   for (const e of L.pairs.slice().reverse()) row(`${e.a} → ${e.b}` + (e.mine ? `：${e.why}` : '（対戦相手から）'), L.pairs, e);
   for (const e of L.words.slice().reverse()) row(e.w + (e.mine ? `：${e.why}` : '（対戦相手から）'), L.words, e);
-  $('learnNone').hidden = !!(L.pairs.length + L.words.length); $('copyL').hidden = $('bakeL').hidden = $('bakeNote').hidden = !$('learnNone').hidden; if (!REPO) $('bakeL').hidden = $('bakeNote').hidden = true;
-  const n = [...L.words, ...L.pairs].filter(e => !e.sent).length; $('bakeL').textContent = n ? `本体に組み込む（${n}件）` : 'もう一度送る';
+  $('learnNone').hidden = !!(L.pairs.length + L.words.length); $('copyL').hidden = !$('learnNone').hidden;
 }
 $('learnBox').ontoggle = async () => { listL(); try { await loadBrain(); listL(); } catch {} };
-/* GitHubのIssueの下書きを開く。送信すると .github/workflows/learn.yml が確認して data/learned.json に書き足す */
-$('bakeL').onclick = () => {
-  let todo = [...L.words, ...L.pairs].filter(e => !e.sent); if (!todo.length) { todo = [...L.words, ...L.pairs]; todo.forEach(e => delete e.sent); }
-  const out = { words: [], pairs: [] }, body = () => 'このまま送信すると、確認してゲーム本体に組み込みます。\n\n```json\n' + JSON.stringify(out) + '\n```';
-  for (const e of todo) {
-    const k = e.w ? 'words' : 'pairs'; out[k].push(e.w ? { w: e.w, why: e.why } : { a: e.a, b: e.b, why: e.why });
-    if (encodeURIComponent(body()).length > 6000) { out[k].pop(); break; }
-    e.sent = 1;
-  }
-  keepL(); listL();
-  const a = document.createElement('a'); a.target = '_blank'; a.rel = 'noopener';
-  a.href = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('覚えたこと')}&body=${encodeURIComponent(body())}`; a.click();
-};
 $('copyL').onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify({ pairs: L.pairs.map(({ a, b, why }) => ({ a, b, why })), words: L.words.map(({ w, why }) => ({ w, why })) })); $('copyL').textContent = 'コピーしたよ'; } catch { $('copyL').textContent = 'コピーできなかったよ'; } };
 
 const roomCode = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);

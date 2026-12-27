@@ -1,35 +1,27 @@
 name: 覚えたことを本体に組み込む
 on:
-  issues:
-    types: [opened, labeled]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
 permissions:
   contents: write
-  issues: write
 concurrency: learn
 jobs:
   learn:
-    # 持ち主が送ったもの、または「組み込む」ラベルが付いたものだけ
-    if: >-
-      (github.event.action == 'opened' && github.event.issue.user.login == github.repository_owner && startsWith(github.event.issue.title, '覚えたこと')) ||
-      (github.event.action == 'labeled' && github.event.label.name == '組み込む')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
       - run: node tools/learn.js
         env:
-          RESULT_FILE: /tmp/result.txt
+          INBOX: https://ntfy.sh/aphali523-rensou-shiritori-learn
       - name: 書き足した分を保存
         run: |
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -am "覚えたことを組み込み (#$N)"
-            git push
-          fi
-          gh issue comment "$N" --body-file /tmp/result.txt
-          gh issue close "$N"
-        env:
-          N: ${{ github.event.issue.number }}
-          GH_TOKEN: ${{ github.token }}
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "覚えたことを自動で組み込み"
+          git pull --rebase
+          git push

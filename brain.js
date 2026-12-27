@@ -214,6 +214,9 @@ const Brain = (() => {
     }
     return best;
   }
+  /* 説明文から、意味を決めている言葉だけを取り出す（本体には説明文そのものを残さない） */
+  const gist = why => words(why).map(g => W[g[0]].s).slice(0, 8).join(' ');
+  const clean = s => !NGWORD.test(s);
   const forget = () => { pairs = []; taught = new Map(); };
   const hasSense = w => find(w).known || pieces(w).length > 0;
 
@@ -231,6 +234,6 @@ const Brain = (() => {
     if (!best) return null;
     const r = best.r; return r.length + '文字で「' + r[0] + (r.length > 3 ? r[1] : '') + '○'.repeat(r.length - (r.length > 3 ? 2 : 1)) + '」';
   }
-  return { init, find, exists, judge, appeal, hint, usage, apart, learnPair, learnWord, forget, hasSense, hira, isKana, ready: () => !!V };
+  return { init, find, exists, judge, appeal, hint, usage, apart, learnPair, learnWord, gist, clean, forget, hasSense, hira, isKana, ready: () => !!V };
 })();
 if (typeof module !== 'undefined') module.exports = Brain;
