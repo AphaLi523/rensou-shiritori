@@ -406,7 +406,7 @@ $('shuffle').onclick = () => { $('first').value = pick([kana($('first').value)])
 const setupErr = t => { $('setupErr').textContent = t; $('setupErr').hidden = !t; };
 function valid() {
   const r = kana($('first').value), ok = isKana(r) && last(r) !== 'ん';
-  setupErr(ok ? '' : 'さいしょの言葉は、「ん」で終わらないひらがなかカタカナにしてね。'); if (ok) keep(); return ok;
+  setupErr(ok ? '' : 'さいしょの言葉は、「ん」で終わらないひらがなかカタカナにしてね。'); if (ok) keep(); else $('more').open = true; return ok;
 }
 /* 「だれかと対戦」は、だれとでも同じ条件になるように決まったルールで始める */
 const STD = { mode: 'pts', rounds: '10', hearts: '3', judge: 'ku', level: 'mid', limit: '120', loose: '1' };
@@ -452,7 +452,7 @@ $('share').onclick = async () => {
   try { await navigator.clipboard.writeText($('link').value); $('share').textContent = 'コピーしたよ'; } catch { $('link').select(); }
 };
 if (navigator.share) $('share').textContent = '招待リンクを送る';
-$('enter').onclick = () => { const n = $('gname').value.trim(); store('gname', n); if (linkPw) { $('n1').value = n; return find(linkPw, n); } $('enter').disabled = true; net.join(roomCode, n).catch(() => { $('enter').disabled = false; netErr(); }); };
+$('enter').onclick = () => { const n = $('gname').value.trim(); store('gname', n); if (linkPw) { $('n1').value = n; keep(); return find(linkPw, n); } $('enter').disabled = true; net.join(roomCode, n).catch(() => { $('enter').disabled = false; netErr(); }); };
 $('again').onclick = () => { if (role === 'guest') return; $('first').value = pick([S.chain[0].reading]); begin(S.names[1]); };
 $('home').onclick = $('quit').onclick = $('leave').onclick = setup;
 $('resume').onclick = () => {
@@ -481,7 +481,7 @@ $('copyL').onclick = async () => { try { await navigator.clipboard.writeText(JSO
 
 const roomCode = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
 const linkPw = (new URLSearchParams(location.search).get('pw') || '').trim().slice(0, 20);
-if (roomCode) { $('gname').value = load('gname', ''); lobby('対戦の続きにもどる', false); }
-else if (linkPw && cleanPw(linkPw)) { $('gname').value = load('gname', ''); lobby(`合言葉「${linkPw}」で対戦`, false); }
+if (roomCode) { $('gname').value = (conf.n1 || load('gname', '')); lobby('対戦の続きにもどる', false); }
+else if (linkPw && cleanPw(linkPw)) { $('gname').value = (conf.n1 || load('gname', '')); lobby(`合言葉「${linkPw}」で対戦`, false); }
 else setup();
 }
