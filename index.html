@@ -54,17 +54,21 @@ label{font-weight:700;font-size:14px;display:grid;gap:4px}
 details summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
 details summary::after{content:"＋";margin-left:auto}details[open] summary::after{content:"−"}
 .opts{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.net{display:grid;gap:10px;border-top:2px solid var(--line);padding-top:14px}.net h2{font-size:20px}
 .note{font-size:14px;margin:0}
 .err{color:var(--pink);font-weight:700}
 </style>
 <div class="top"><div id="kuTop"></div><div><h1>連想<br>しりとり</h1><p>くーちゃんが審判だよ</p></div></div>
 <div class="panel">
   <div class="ex"><b>うみ</b><small>「み」で<br>海の服→</small><b>みずぎ</b><small>「き」で<br>脱ぎ着→</small><b>きがえ</b></div>
-  <div class="row"><label for="n1">先攻<input id="n1" maxlength="8" autocomplete="off" placeholder="プレイヤー1"></label><label for="n2">後攻<input id="n2" maxlength="8" autocomplete="off" placeholder="プレイヤー2"></label></div>
+  <div class="row"><label for="n1">あなた（先攻）<input id="n1" maxlength="8" autocomplete="off" placeholder="プレイヤー1"></label><label for="n2">相手（後攻）<input id="n2" maxlength="8" autocomplete="off" placeholder="プレイヤー2"></label></div>
   <label for="first">さいしょの言葉<span class="row"><input id="first" maxlength="15" autocomplete="off"><button type="button" id="shuffle" style="flex:none;border:2px solid var(--ink)">変える</button></span></label>
   <p class="note err" id="setupErr" role="alert" hidden></p>
   <div class="row"><button id="resume" hidden style="border:2px solid var(--ink)">つづきから</button><button class="go" id="start">この端末で2人で遊ぶ</button></div>
-  <button id="host" style="border:2px solid var(--ink)">オンラインの部屋を作る</button>
+  <div class="net"><h2>オンライン対戦</h2>
+    <button class="go" id="auto">だれかと対戦（自動でつながる）</button>
+    <label for="pw">合言葉で決まった人と対戦<span class="row"><input id="pw" maxlength="20" autocomplete="off" placeholder="2人で同じ言葉を入れてね"><button id="meet" style="flex:none;border:2px solid var(--ink)">対戦</button></span></label>
+    <p class="note">「だれかと対戦」は知らない人ともつながるから、名前はニックネームにしてね。</p></div>
   <details><summary>くわしい設定</summary><div class="opts">
     <label for="mode">勝負のしかた<select id="mode"><option value="pts" selected>連想度の合計点</option><option value="life">ハートがなくなるまで</option></select></label>
     <label for="rounds">1人の回数<select id="rounds"><option value="5">5回</option><option value="10" selected>10回</option><option value="20">20回</option></select></label>
@@ -74,15 +78,17 @@ details summary::after{content:"＋";margin-left:auto}details[open] summary::aft
     <label for="limit">1手の時間<select id="limit"><option value="0" selected>なし</option><option value="30">30秒</option><option value="60">60秒</option><option value="120">2分</option></select></label>
     <label for="loose" style="grid-column:1/-1">濁点・半濁点<select id="loose"><option value="1" selected>ゆるめ（「ぎ」→「き」もOK）</option><option value="0">そのまま（「ぎ」→「ぎ」だけ）</option></select></label>
   </div></details>
-  <details><summary>ルール</summary><p class="note">前の言葉の最後の音で始まり、しかも前の言葉から連想できる言葉をつなぐよ。くーちゃんが連想度を100点満点で採点して、10回ずつ言った合計が高い方の勝ち。連想がNG、「ん」で終わる、パス、時間切れは0点で、1回分に数えるよ。採点は「意味の近さ」「思いつきやすさ」「Wikipediaで一緒に出るか」「つながりの濃さ」の4項目が25点ずつ。ミニくーちゃんは言葉のデータとWikipediaを使って計算しているよ。Wikipediaにつながらない時は、意味のデータだけで採点するよ。</p><p class="note">「ハートがなくなるまで」を選ぶと、NG、パス、時間切れでハートが1つ減り、なくなるか「ん」で終わったら負け。</p><p class="note">NGでも1回だけ理由を説明して再判定してもらえるよ。小さい「ゃ」は「や」、のばす音「ー」はその前の音でつないでね。続けて2人ともパスしたら、新しい言葉に変わるよ。</p></details>
+  <details id="learnBox"><summary>くーちゃんが覚えたこと</summary><style>#learned{list-style:none;margin:8px 0;padding:0;max-height:300px;overflow:auto}#learned li{display:flex;gap:8px;align-items:center;font-size:14px;border-bottom:1px solid var(--line)}#learned span{flex:1;overflow-wrap:anywhere}#learned button{flex:none;font-size:13px}</style>
+    <p class="note">つながりや言葉を説明してくーちゃんが理解できたら、次から採点に使うよ。オンラインで対戦すると、おたがいの覚えたこと（説明文も）が相手の端末に伝わるから、個人的なことは書かないでね。</p><p class="note" id="learnNone" style="margin-top:8px;font-weight:700">まだ教わったことはないよ。</p><ul id="learned"></ul><button id="copyL" style="border:2px solid var(--ink)" hidden>全部コピー</button></details>
+  <details><summary>ルール</summary><p class="note">前の言葉の最後の音で始まり、しかも前の言葉から連想できる言葉をつなぐよ。くーちゃんが連想度を100点満点で採点して、10回ずつ言った合計が高い方の勝ち。連想がNG、「ん」で終わる、パス、時間切れは0点で、1回分に数えるよ。採点は「意味の近さ」「思いつきやすさ」「Wikipediaで一緒に出るか」「つながりの濃さ」の4項目が25点ずつ。ミニくーちゃんは言葉のデータとWikipediaを使って計算しているよ。Wikipediaにつながらない時は、意味のデータだけで採点するよ。</p><p class="note">「ハートがなくなるまで」を選ぶと、NG、パス、時間切れでハートが1つ減り、なくなるか「ん」で終わったら負け。</p><p class="note">NGでも1回だけ理由を説明して再判定してもらえるよ。くーちゃんが知らない言葉も、説明すれば覚えてくれるよ。教わった言葉は合計60点まで。小さい「ゃ」は「や」、のばす音「ー」はその前の音でつないでね。続けて2人ともパスしたら、新しい言葉に変わるよ。</p></details>
 </div>
 </section>
 
 <section id="join" hidden>
-<style>#join{text-align:center;padding-top:20px}#join .ku{width:130px;margin:auto}#join .panel{margin-top:12px;text-align:left}#code{font-size:44px;letter-spacing:4px;text-align:center}#link{font-size:14px}</style>
+<style>#join{text-align:center;padding-top:20px}#join .ku{width:130px;margin:auto}#join .panel{margin-top:12px;text-align:left}#code{font-size:32px;text-align:center;overflow-wrap:anywhere}#link{font-size:14px}</style>
 <div id="kuJoin"></div><h2 id="joinTitle"></h2>
-<div class="panel"><div id="hostBox"><p class="note">友達にこのリンクを送ってね。開いて名前を入れると始まるよ。</p><p id="code" class="pop" style="margin:4px 0"></p><input id="link" readonly aria-label="招待リンク"><button class="go" id="share" style="width:100%;margin-top:8px">招待リンクをコピー</button></div>
-<div id="guestBox"><label for="gname">あなたの名前<input id="gname" maxlength="8" autocomplete="off" placeholder="プレイヤー2"></label><button class="go" id="enter" style="width:100%;margin-top:10px">部屋に入る</button></div>
+<div class="panel"><div id="hostBox"><p class="note" id="waitNote"></p><p id="code" class="pop" style="margin:4px 0"></p><div id="linkBox"><input id="link" readonly aria-label="招待リンク"><button class="go" id="share" style="width:100%;margin-top:8px">招待リンクをコピー</button></div></div>
+<div id="guestBox"><label for="gname">あなたの名前<input id="gname" maxlength="8" autocomplete="off" placeholder="プレイヤー2"></label><button class="go" id="enter" style="width:100%;margin-top:10px">対戦する</button></div>
 <p class="note" id="net" role="status"></p><button id="leave" style="border:2px solid var(--ink)">やめる</button></div>
 </section>
 
@@ -115,7 +121,7 @@ details summary::after{content:"＋";margin-left:auto}details[open] summary::aft
 <div id="clock" hidden><i></i></div>
 <form id="play"><div class="row"><input id="ans" maxlength="20" autocomplete="off" autocapitalize="off" enterkeyhint="send" aria-label="つなげる言葉"><button class="go" id="send" style="flex:none">つなぐ</button></div>
 <div class="row tools"><button type="button" id="hint"></button><button type="button" id="pass">パス ♥−1</button><button type="button" id="undo">1手もどす</button></div></form>
-<form id="appeal" hidden><input id="why" maxlength="80" autocomplete="off" placeholder="例：海でケガした時に使うから" aria-label="どうつながるかの説明"><div class="row" style="margin-top:8px"><button type="button" id="giveup">あきらめる ♥−1</button><button class="go">説明する</button></div></form>
+<form id="appeal" hidden><input id="why" maxlength="80" autocomplete="off" placeholder="例：節分の豆まきで鬼に投げるから" aria-label="どうつながるかの説明"><div class="row" style="margin-top:8px"><button type="button" id="giveup">あきらめる ♥−1</button><button class="go">説明する</button></div></form>
 <div id="vote" class="row" hidden><button id="voteNg">連想できない</button><button class="go" id="voteOk">OK、つながる</button></div>
 <p id="netGame" class="note" role="status" style="text-align:center;margin-top:8px;font-weight:700" hidden></p>
 <ol id="log" aria-label="これまでの言葉"></ol>
@@ -129,7 +135,7 @@ details summary::after{content:"＋";margin-left:auto}details[open] summary::aft
 </section>
 </main>
 
-<script src="brain.js"></script>
-<script src="game.js"></script>
+<script src="brain.js?v=1798353921"></script>
+<script src="game.js?v=1798353921"></script>
 </body>
 </html>

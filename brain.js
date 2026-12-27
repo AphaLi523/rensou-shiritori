@@ -30,6 +30,7 @@ const Brain = (() => {
   function find(word) {
     const w = String(word).normalize('NFKC').replace(/\s/g, ''), k = hira(w), kanaOnly = isKana(k);
     const look = x => kanaOnly && !(/[ァ-ヶ]/.test(x) && bySurf.has(x)) ? byRead.get(hira(x)) : bySurf.get(x);
+    if (taught.has(k)) return { word: w, ids: [], reads: [k], known: true };
     let ids = look(w), pre = '';
     if (!ids && /^[おご御]./.test(w)) { ids = look(w.slice(1)); pre = hira(w[0] === '御' ? 'お' : w[0]); }
     const reads = kanaOnly ? [k] : ids ? [...new Set(ids.flatMap(i => W[i].r))].map(r => pre + r) : [];
@@ -46,7 +47,8 @@ const Brain = (() => {
     return out;
   }
   function meanings(word) {
-    const f = find(word);
+    const f = find(word), tw = taught.get(hira(word));
+    if (tw) return [{ id: -1, v: tw.v, term: tw.show, taught: true }];
     if (f.known) {
       /* 同じ読みの言葉は、珍しいものほど選ばれにくくする */
       const ids = f.ids.slice().sort((x, y) => x - y).slice(0, 6), base = Math.max(ids[0], 300);
@@ -106,6 +108,8 @@ const Brain = (() => {
       const B = simAll(top.b.v); let ra = 0, rb = 0;
       for (let i = 0; i < W.length; i++) { if (top.A[i] > top.c + 1e-6 && i !== top.a.id) ra++; if (B[i] > top.c + 1e-6 && i !== top.b.id) rb++; }
       near = nearPt(top.e); quick = quickPt(Math.min(ra, rb));
+      /* 教わった言葉は、説明の書き方で点をかせげないように合計60点までにする */
+      if (top.a.taught || top.b.taught) { near = Math.min(15, near); quick = Math.min(15, quick); }
       br = bridge(top.A, B, top.a, top.b, [prev, word, top.a.term, top.b.term]);
     }
     const ta = top ? top.a.term : prev, tb = top ? top.b.term : word;
@@ -118,31 +122,81 @@ const Brain = (() => {
         to = clamp((npmi - .1) / .4 * 25) * Math.min(1, ab / 5);
         dep = pmi > 0 ? clamp((Math.log10(ab / Math.min(na, nb)) + 2.3) / 1.8 * 25) * Math.min(1, ab / 5) : 0;
       }
-      parts = [near, quick, Math.round(to), Math.round(dep)];
-    } catch (e) { if (signal?.aborted) throw e; looked = false; parts = [near * 2, quick * 2]; }
-    const score = parts.reduce((x, y) => x + y, 0), link = score >= LINE[level];
+      const cap = top?.a.taught || top?.b.taught ? 15 : 25;
+      parts = [['意味', near], ['思いつき', quick], ['Wiki', Math.min(cap, Math.round(to))], ['濃さ', Math.min(cap, Math.round(dep))]];
+    } catch (e) { if (signal?.aborted) throw e; looked = false; parts = [['意味', near * 2], ['思いつき', quick * 2]]; }
+    const base = parts.reduce((x, y) => x + y[1], 0), mem = recall(prev, word, top?.a.v, top?.b.v);
+    const plus = Math.min(100 - base, Math.max(mem.exact - base, base < 60 ? mem.add : 0, 0)); if (plus) parts.push(['教わった', plus]);
+    const score = base + plus, link = score >= LINE[level];
     const pair = `「${ta}」と「${tb}」`;
-    const note = !link ? `${pair}は、調べてもあまり結びつきが見つからなかったよ。`
+    const note = plus && base < LINE[level] && link ? (mem.exact ? 'この連想は前に教わったよ！' : '前に教わった連想と似てるね！') : !link ? `${pair}は、調べてもあまり結びつきが見つからなかったよ。`
       : score >= 75 ? `${pair}はばっちりの連想！` + (br ? `「${br}」つながりだね。` : '')
       : br ? `どちらも「${br}」に近い言葉だね。`
       : looked && parts[2] + parts[3] > near + quick ? 'Wikipediaで一緒によく出てくるよ。' : '意味が少し近いね。';
     return { link, score, parts, note, looked, cos: top?.c ?? 0 };
   }
 
-  /* NGのあとの説明。説明に出てくる言葉が、前後の言葉の橋渡しになっていればOKにする */
-  function appeal(prev, word, why, level) {
-    const pa = meanings(prev).filter(x => x.v), pb = meanings(word).filter(x => x.v), skip = new Set([...find(prev).ids, ...find(word).ids]);
-    const ids = new Set(), s = String(why).normalize('NFKC');
-    for (let i = 0; i < s.length; i++) for (let n = Math.min(8, s.length - i); n > 0; n--) {
-      const t = s.slice(i, i + n), h = bySurf.get(t) || (n > 1 && isKana(hira(t)) ? byRead.get(hira(t)) : null);
-      if (h && (n > 1 || /[一-龥]/.test(t))) { h.forEach(x => x > 200 && !skip.has(x) && ids.add(x)); i += n - 1; break; }
+  /* ---- 説明から学ぶ ---- */
+  const STOP = new Set('から まで ので のに です ます する した して ため とき よう こと もの ある いる なる いう って とか など だから けど それ これ あれ この その なんか なんとなく みたい やつ ところ ほう ように という している される できる ほら ただ から'.split(' '));
+  /* 説明文から、意味の分かる言葉を取り出す */
+  function words(why, skip = new Set()) {
+    const ids = [], s = String(why).normalize('NFKC');
+    for (let i = 0; i < s.length;) {
+      let step = 1;
+      for (let n = Math.min(9, s.length - i); n > 0; n--) {
+        const t = s.slice(i, i + n); if (STOP.has(t)) { step = n; break; }
+        const h = bySurf.get(t) || (n > 1 && /^([ぁ-ゖー]+|[ァ-ヶー]+)$/.test(t) ? byRead.get(hira(t)) : null);
+        if (h && (n > 1 || /[一-龥]/.test(t))) { const g = h.filter(x => x > 200 && !skip.has(x)).sort((a, b) => a - b).slice(0, 3); if (g.length) ids.push(g); step = n; break; }
+      }
+      i += step;
     }
-    let best = 0, via = '';
-    for (const i of ids) { const v = vec(i), m = Math.min(Math.max(...pa.map(a => dot(a.v, v)), 0), Math.max(...pb.map(b => dot(b.v, v)), 0)); if (m > best) { best = m; via = W[i].show; } }
-    const line = { soft: .11, mid: .14, hard: .22 }[level], link = best >= line;
-    const each = Math.min(10, Math.round(best * 20));
-    return { link, score: each * 4, parts: [each * 4], note: link ? `「${via}」でつながるんだね、納得！` : 'その説明だと、まだつながりが見えなかったよ。' };
+    return ids;
   }
+  /* 2つの言葉のつながりを説明されたとき。説明の中の言葉が、
+     (1) 前後の両方に近い、または (2) 片方ずつに近い2語で、その2語どうしも近い、なら理解できたとみなす */
+  function appeal(prev, word, why, level = 'mid') {
+    const pa = meanings(prev).filter(x => x.v), pb = meanings(word).filter(x => x.v), skip = new Set([...find(prev).ids, ...find(word).ids]);
+    const near = (P, v) => Math.max(0, ...P.map(p => dot(p.v, v) - (p.rare || 0)));
+    const xs = words(why, skip).flat().map(i => { const v = vec(i); return { i, v, a: near(pa, v), b: near(pb, v) }; });
+    let best = 0, via = '';
+    for (const x of xs) {
+      const m = Math.min(x.a, x.b); if (m > best) { best = m; via = W[x.i].show; }
+      if (x.a > .3) for (const y of xs) if (y !== x && y.b > .3) { const t = Math.min(x.a, y.b, dot(x.v, y.v) + .1) * .8; if (t > best) { best = t; via = W[x.i].show + '」と「' + W[y.i].show; } }
+    }
+    const link = best >= { soft: .11, mid: .14, hard: .22 }[level], score = clamp(15 + best * 50, 0, 45);
+    return { link, score, parts: [['説明', score]], note: link ? `「${via}」でつながるんだね、納得！ 覚えたよ。` : 'その説明だと、まだつながりが見えなかったよ。' };
+  }
+  let pairs = [], taught = new Map();
+  const canon = w => { const f = find(w); return f.reads[0] || hira(w); };
+  const okText = (s, n) => typeof s === 'string' && s.trim().length > 0 && s.length <= n;
+  /* つながりを1つ覚える。説明を自分で理解できたものだけ受け入れる */
+  function learnPair(e) {
+    if (!e || !okText(e.a, 20) || !okText(e.b, 20) || !okText(e.why, 80)) return false;
+    const ka = canon(e.a), kb = canon(e.b); if (ka === kb || pairs.some(p => p.ka === ka && p.kb === kb || p.ka === kb && p.kb === ka)) return false;
+    const r = appeal(e.a, e.b, e.why, 'soft'); if (!r.link) return false;
+    const vs = w => meanings(w).filter(x => x.v).slice(0, 2);
+    pairs.push({ ka, kb, va: vs(e.a), vb: vs(e.b), score: r.score }); return true;
+  }
+  /* 知らない言葉を1つ覚える。説明に出てくる言葉の意味を平均して、その言葉の意味にする */
+  function learnWord(e) {
+    if (!e || !okText(e.w, 20) || !okText(e.why, 80)) return false;
+    const k = hira(e.w); if (!isKana(k) || k.length < 2 || find(e.w).known) return false;
+    const xs = words(e.why); if (xs.length < 2) return false;
+    const v = new Float32Array(DIM); for (const g of xs) { const x = vec(g[0]); for (let j = 0; j < DIM; j++) v[j] += x[j]; }
+    const n = Math.sqrt(dot(v, v)) || 1; taught.set(k, { v: v.map(x => x / n), show: e.w }); return true;
+  }
+  /* 教わったつながりを使う。同じ組なら教わった点、よく似た組なら近さに応じた点を足す */
+  function recall(prev, word, a, b) {
+    const ka = canon(prev), kb = canon(word); let best = { exact: 0, add: 0 };
+    const near = (x, P) => x ? Math.max(0, ...P.map(p => dot(p.v, x))) : 0;
+    for (const p of pairs) {
+      if (p.ka === ka && p.kb === kb || p.ka === kb && p.kb === ka) best.exact = Math.max(best.exact, p.score);
+      for (const [A, B] of [[p.va, p.vb], [p.vb, p.va]]) { const x = near(a, A), y = near(b, B); if (x > .55 && y > .55) best.add = Math.max(best.add, clamp(p.score * x * y)); }
+    }
+    return best;
+  }
+  const forget = () => { pairs = []; taught = new Map(); };
+  const hasSense = w => find(w).known || pieces(w).length > 0;
 
   /* ヒント：次の音で始まる、近い意味のよく使う言葉 */
   function hint(prev, starts, used) {
@@ -158,6 +212,6 @@ const Brain = (() => {
     if (!best) return null;
     const r = best.r; return r.length + '文字で「' + r[0] + (r.length > 3 ? r[1] : '') + '○'.repeat(r.length - (r.length > 3 ? 2 : 1)) + '」';
   }
-  return { init, find, exists, judge, appeal, hint, hira, isKana, ready: () => !!V };
+  return { init, find, exists, judge, appeal, hint, learnPair, learnWord, forget, hasSense, hira, isKana, ready: () => !!V };
 })();
 if (typeof module !== 'undefined') module.exports = Brain;
