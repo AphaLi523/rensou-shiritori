@@ -18,9 +18,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - run: node tools/learn.js
+      - run: |
+          export INBOX="https://ntfy.sh/$(echo "$GITHUB_REPOSITORY" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9]+/-/g')-learn"
+          node tools/learn.js
         env:
-          INBOX: https://ntfy.sh/aphali523-rensou-shiritori-learn
           ENTRY: ${{ inputs.entry }}
       - name: 書き足した分を保存
         run: |

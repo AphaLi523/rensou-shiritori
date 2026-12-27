@@ -39,7 +39,7 @@ const store = (k, v) => { try { localStorage.setItem('rensou.' + k, JSON.stringi
 let common = { pairs: [], words: [] }, L = load('learned', null);
 if (!Array.isArray(L?.pairs) || !Array.isArray(L?.words)) L = { pairs: [], words: [] };
 /* GitHub Pagesでは、組み込まれたばかりの分もすぐ使えるように、リポジトリの最新版を先に見る */
-const REPO = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] + '/' + location.pathname.split('/')[1] : '';
+const REPO = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/').slice(1, -1)[0] || location.hostname) : '';
 async function loadCommon() {
   for (const u of [REPO && `https://raw.githubusercontent.com/${REPO}/main/data/learned.json`, 'data/learned.json']) {
     if (!u) continue;
