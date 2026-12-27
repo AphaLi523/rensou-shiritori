@@ -129,7 +129,7 @@ function paint() {
     if (kana(c.word) !== c.reading) { const r = document.createElement('span'); r.textContent = '（' + c.reading + '）'; b.append(r); }
     add('span', c.score ? c.score + '点' : '', 'dots');
     add('em', (c.by < 0 ? 'スタート' : S.names[c.by]) + (c.note ? '：' + c.note : ''));
-    if (c.parts) add('em', c.parts.map(x => x.join(' ')).join('　') + (c.parts.length > 1 && !c.parts.some(x => x[0] === 'Wiki') ? '（Wikiなし）' : ''), 'parts');
+    if (c.parts) add('em', c.parts.map(x => x.join(' ')).join('　') + (c.parts.length > 1 && !c.parts.some(x => x[0] === '使われ方') ? '（使われ方は調べられず）' : ''), 'parts');
     log.append(li);
   });
 }

@@ -1,9 +1,9 @@
 /* ミニくーちゃん：連想度を自分で計算する小さな審判。外部のAIは使わない。
    1. 言葉の意味を128個の数で表したデータ（data/）で、意味の近さと思いつきやすさを出す
-   2. Wikipediaを検索して、2つの言葉が一緒に出てくる度合いを出す
-   それぞれ25点、合計100点。同じ言葉の組なら、Wikipediaの件数が変わらない限り同じ点になる。 */
+   2. 外部の資料を検索して、2つの言葉が本当に一緒に使われているかを調べる
+   それぞれ25点、合計100点。同じ言葉の組なら、資料の中身が変わらない限り同じ点になる。 */
 const Brain = (() => {
-  const DIM = 128, WIKI = 'https://ja.wikipedia.org/w/api.php', PAGES = 1.45e6;
+  const DIM = 128, SOURCE = 'https://ja.wikipedia.org/w/api.php', PAGES = 1.45e6;
   let W = [], V = null, norm = null; const byRead = new Map(), bySurf = new Map(), cache = new Map();
   const hira = s => String(s ?? '').normalize('NFKC').replace(/[\s・、。!?「」]/g, '').replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96));
   const isKana = s => /^[ぁ-ゖ][ぁ-ゖー]*$/.test(s);
@@ -46,12 +46,14 @@ const Brain = (() => {
     }
     return out;
   }
+  /* 「月」のつもりの「つき」が選ばれてしまう、単独では使わない言葉 */
+  const PART = new Set(['付き', '附き', '付', '着き', '吐き']);
   function meanings(word) {
     const f = find(word), tw = taught.get(hira(word));
     if (tw) return [{ id: -1, v: tw.v, term: tw.show, taught: true }];
     if (f.known) {
       /* 同じ読みの言葉は、珍しいものほど選ばれにくくする */
-      const ids = f.ids.slice().sort((x, y) => x - y).slice(0, 6), base = Math.max(ids[0], 300);
+      const own = f.ids.filter(i => !PART.has(W[i].s)), ids = (own.length ? own : f.ids).slice().sort((x, y) => x - y).slice(0, 6), base = Math.max(ids[0], 300);
       return ids.map(i => ({ id: i, v: vec(i), term: W[i].show, rare: Math.max(0, Math.log10(i / base)) * .12 }));
     }
     const p = pieces(word); if (!p.length) return [{ id: -1, v: null, term: f.word }];
@@ -59,22 +61,41 @@ const Brain = (() => {
     const n = Math.sqrt(dot(v, v)) || 1; return [{ id: -1, v: v.map(x => x / n), term: f.word }];
   }
 
-  async function wiki(params, signal) {
-    const url = WIKI + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', ...params });
+  async function lookup(params, signal) {
+    const url = SOURCE + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', ...params });
     if (cache.has(url)) return cache.get(url);
     const c = new AbortController(), t = setTimeout(() => c.abort(), 6000), stop = () => c.abort();
     signal?.addEventListener('abort', stop);
     try {
-      const r = await fetch(url, { signal: c.signal }); if (!r.ok) throw Error('wiki ' + r.status);
+      const r = await fetch(url, { signal: c.signal }); if (!r.ok) throw Error('lookup ' + r.status);
       const j = await r.json(); if (j.error) throw Error(j.error.code);
       cache.set(url, j.query); return j.query;
     } finally { clearTimeout(t); signal?.removeEventListener('abort', stop); }
   }
-  const hits = async (terms, signal) => (await wiki({ list: 'search', srlimit: '1', srprop: '', srinfo: 'totalhits', srsearch: terms.map(t => '"' + t.replace(/"/g, '') + '"').join(' ') }, signal)).searchinfo.totalhits;
-  /* 辞書にない言葉がWikipediaの見出しにあるか */
+  const hits = async (terms, signal) => (await lookup({ list: 'search', srlimit: '1', srprop: '', srinfo: 'totalhits', srsearch: terms.map(t => '"' + t.replace(/"/g, '') + '"').join(' ') }, signal)).searchinfo.totalhits;
+  /* 2語が両方出てくる文章を調べ、件数と、同じ文の中に並んで出てくる数を返す */
+  async function together(a, b, signal) {
+    const q = t => '"' + t.replace(/"/g, '') + '"';
+    const r = await lookup({ list: 'search', srlimit: '20', srprop: 'snippet', srinfo: 'totalhits', srsearch: q(a) + ' ' + q(b) }, signal);
+    const same = (r.search || []).filter(x => String(x.snippet || '').replace(/<[^>]*>/g, '').split(/[。\n]|\.\.\./).some(t => apart(t, a, b))).length;
+    return { total: r.searchinfo.totalhits, same };
+  }
+  /* 文の中にaとbが別々に出てくるか（「水着」の中の「水」のような重なりは数えない） */
+  const apart = (t, a, b) => { const [x, y] = a.length >= b.length ? [a, b] : [b, a]; return t.includes(x) && t.split(x).some(u => u.includes(y)); };
+  /* 本当に一緒に使われているかを点にする。
+     どの文章にもよく出る言葉どうしは、たまたま同じ所に出るだけなので、偶然の何倍出ているか(lift)で割り引く */
+  function usage(na, nb, ab, same) {
+    if (!(ab >= 3 && na > 0 && nb > 0)) return { to: 0, dep: 0, use: 0, share: 0 };
+    const lift = ab * PAGES / (na * nb), share = ab / Math.min(na, nb), pmi = Math.log(lift);
+    if (lift < 2) return { to: 0, dep: 0, use: 0, share };
+    const proof = Math.min(1, .3 + same * .14), sure = Math.min(1, pmi / Math.log(8));
+    const npmi = pmi / Math.max(.1, -Math.log(ab / PAGES));
+    return { to: clamp((npmi - .1) / .4 * 25 * proof), dep: clamp((Math.log10(share) + 2.3) / 1.8 * 25 * proof * sure), use: lift >= 3 && same >= 3 ? (lift >= 8 && same >= 6 ? 3 : 2) : 0, share };
+  }
+  /* 辞書にない言葉が資料の見出しにあるか */
   async function exists(word, signal) {
     const k = hira(word), kata = k.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
-    const q = await wiki({ titles: [...new Set([word, k, kata])].join('|').replace(/[#<>[\]{}]/g, ''), redirects: '1' }, signal);
+    const q = await lookup({ titles: [...new Set([word, k, kata])].join('|').replace(/[#<>[\]{}]/g, ''), redirects: '1' }, signal);
     return (q.pages || []).some(p => !p.missing && !p.invalid);
   }
 
@@ -113,17 +134,12 @@ const Brain = (() => {
       br = bridge(top.A, B, top.a, top.b, [prev, word, top.a.term, top.b.term]);
     }
     const ta = top ? top.a.term : prev, tb = top ? top.b.term : word;
-    let parts, looked = true;
+    let parts, looked = true, use = 0, share = 0;
     try {
-      const [na, nb, ab] = await Promise.all([hits([ta], signal), hits([tb], signal), hits([ta, tb], signal)]);
-      let to = 0, dep = 0;
-      if (ab > 0 && na > 0 && nb > 0) {
-        const pmi = Math.log(ab * PAGES / (na * nb)), npmi = pmi / Math.max(.1, -Math.log(ab / PAGES));
-        to = clamp((npmi - .1) / .4 * 25) * Math.min(1, ab / 5);
-        dep = pmi > 0 ? clamp((Math.log10(ab / Math.min(na, nb)) + 2.3) / 1.8 * 25) * Math.min(1, ab / 5) : 0;
-      }
+      const [na, nb, r] = await Promise.all([hits([ta], signal), hits([tb], signal), together(ta, tb, signal)]);
+      const g = usage(na, nb, r.total, r.same); use = g.use; share = g.share;
       const cap = top?.a.taught || top?.b.taught ? 15 : 25;
-      parts = [['意味', near], ['思いつき', quick], ['Wiki', Math.min(cap, Math.round(to))], ['濃さ', Math.min(cap, Math.round(dep))]];
+      parts = [['意味', near], ['思いつき', quick], ['使われ方', Math.min(cap, g.to)], ['濃さ', Math.min(cap, g.dep)]];
     } catch (e) { if (signal?.aborted) throw e; looked = false; parts = [['意味', near * 2], ['思いつき', quick * 2]]; }
     const base = parts.reduce((x, y) => x + y[1], 0), mem = recall(prev, word, top?.a.v, top?.b.v);
     const plus = Math.min(100 - base, Math.max(mem.exact - base, base < 60 ? mem.add : 0, 0)); if (plus) parts.push(['教わった', plus]);
@@ -131,8 +147,10 @@ const Brain = (() => {
     const pair = `「${ta}」と「${tb}」`;
     const note = plus && base < LINE[level] && link ? (mem.exact ? 'この連想は前に教わったよ！' : '前に教わった連想と似てるね！') : !link ? `${pair}は、調べてもあまり結びつきが見つからなかったよ。`
       : score >= 75 ? `${pair}はばっちりの連想！` + (br ? `「${br}」つながりだね。` : '')
+      : use > 2 || use >= 2 && !br ? (share >= .15 ? `${pair}は、同じ文の中でよく一緒に使われてるね。` : `${pair}は、同じ文の中で一緒に使われることがあるね。`)
       : br ? `どちらも「${br}」に近い言葉だね。`
-      : looked && parts[2] + parts[3] > near + quick ? 'Wikipediaで一緒によく出てくるよ。' : '意味が少し近いね。';
+      : near + quick >= 24 ? '意味が近い言葉だね。'
+      : 'はっきりした決め手はないけど、少しつながりを感じるからOK！';
     return { link, score, parts, note, looked, cos: top?.c ?? 0 };
   }
 
@@ -213,6 +231,6 @@ const Brain = (() => {
     if (!best) return null;
     const r = best.r; return r.length + '文字で「' + r[0] + (r.length > 3 ? r[1] : '') + '○'.repeat(r.length - (r.length > 3 ? 2 : 1)) + '」';
   }
-  return { init, find, exists, judge, appeal, hint, learnPair, learnWord, forget, hasSense, hira, isKana, ready: () => !!V };
+  return { init, find, exists, judge, appeal, hint, usage, apart, learnPair, learnWord, forget, hasSense, hira, isKana, ready: () => !!V };
 })();
 if (typeof module !== 'undefined') module.exports = Brain;
