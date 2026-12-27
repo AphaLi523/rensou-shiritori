@@ -12,6 +12,7 @@ const MAX_RUN = 100, MAX_ALL = 3000, WAIT = 60 * 864e5;
   data.words.forEach(e => Brain.learnWord(e)); data.pairs.forEach(e => Brain.learnPair(e, true));
   const str = (s, n) => typeof s === 'string' && s.trim() && s.length <= n && !/[<>{}\\\n]|https?:/.test(s) && Brain.clean(s);
   const got = []; for (const l of text.split('\n')) try { const m = JSON.parse(l); if (m.event === 'message') got.push(JSON.parse(m.message)); } catch {}
+  if (process.env.ENTRY) got.push(JSON.parse(process.env.ENTRY));
   let n = 0;
   /* 言葉を先に見る。その言葉を使ったつながりも、同じ回で入れられるように */
   for (const e of got) {
