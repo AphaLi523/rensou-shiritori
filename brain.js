@@ -169,13 +169,14 @@ const Brain = (() => {
   let pairs = [], taught = new Map();
   const canon = w => { const f = find(w); return f.reads[0] || hira(w); };
   const okText = (s, n) => typeof s === 'string' && s.trim().length > 0 && s.length <= n;
-  /* つながりを1つ覚える。説明を自分で理解できたものだけ受け入れる */
-  function learnPair(e) {
-    if (!e || !okText(e.a, 20) || !okText(e.b, 20) || !okText(e.why, 80)) return false;
+  /* つながりを1つ覚える。説明を自分で理解できたものだけ受け入れる。
+     trusted は本体に組み込み済みのもの（確認が済んでいるので、そのまま使う） */
+  function learnPair(e, trusted) {
+    if (!e || !okText(e.a, 20) || !okText(e.b, 20) || !trusted && !okText(e.why, 80)) return false;
     const ka = canon(e.a), kb = canon(e.b); if (ka === kb || pairs.some(p => p.ka === ka && p.kb === kb || p.ka === kb && p.kb === ka)) return false;
-    const r = appeal(e.a, e.b, e.why, 'soft'); if (!r.link) return false;
+    const r = trusted ? { score: clamp(+e.s || 35, 15, 60) } : appeal(e.a, e.b, e.why, 'soft'); if (!r.link && !trusted) return false;
     const vs = w => meanings(w).filter(x => x.v).slice(0, 2);
-    pairs.push({ ka, kb, va: vs(e.a), vb: vs(e.b), score: r.score }); return true;
+    pairs.push({ ka, kb, va: vs(e.a), vb: vs(e.b), score: r.score }); return r.score;
   }
   /* 知らない言葉を1つ覚える。説明に出てくる言葉の意味を平均して、その言葉の意味にする */
   function learnWord(e) {

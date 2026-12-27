@@ -38,10 +38,20 @@ const store = (k, v) => { try { localStorage.setItem('rensou.' + k, JSON.stringi
    common: みんなに配る分（data/learned.json）。L: この端末で教わった分と、対戦相手から伝わった分 */
 let common = { pairs: [], words: [] }, L = load('learned', null);
 if (!Array.isArray(L?.pairs) || !Array.isArray(L?.words)) L = { pairs: [], words: [] };
+/* GitHub Pagesでは、組み込まれたばかりの分もすぐ使えるように、リポジトリの最新版を先に見る */
+const REPO = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] + '/' + location.pathname.split('/')[1] : '';
+async function loadCommon() {
+  for (const u of [REPO && `https://raw.githubusercontent.com/${REPO}/main/data/learned.json`, 'data/learned.json']) {
+    if (!u) continue;
+    try { const r = await fetch(u, { signal: AbortSignal.timeout(5000) }); if (r.ok) { const j = await r.json(); if (Array.isArray(j.pairs) && Array.isArray(j.words)) return j; } } catch {}
+  }
+  return { pairs: [], words: [] };
+}
+/* 本体に組み込まれた分は、端末の一覧から外れる */
 function relearn() {
   Brain.forget();
-  for (const e of [...(common.words || []), ...L.words]) Brain.learnWord(e);
-  for (const e of [...(common.pairs || []), ...L.pairs]) Brain.learnPair(e);
+  common.words.forEach(e => Brain.learnWord(e)); common.pairs.forEach(e => Brain.learnPair(e, true));
+  L.words = L.words.filter(e => Brain.learnWord(e)); L.pairs = L.pairs.filter(e => Brain.learnPair(e)); keepL();
 }
 const keepL = () => { L.pairs = L.pairs.slice(-500); L.words = L.words.slice(-200); store('learned', L); };
 function teachPair(a, b, why) { const e = { a, b, why, mine: 1 }; if (Brain.learnPair(e)) { L.pairs.push(e); keepL(); shareL({ pairs: [e], words: [] }); } }
@@ -63,7 +73,7 @@ function loadBrain(on = () => {}) {
     for (;;) { const { done, value } = await rd.read(); if (done) break; buf.set(value, n); n += value.length; on(Math.round(n / buf.length * 100)); }
     if (n !== buf.length) throw Error('data');
     Brain.init(text, buf.buffer);
-    try { const r = await fetch('data/learned.json'); if (r.ok) common = await r.json(); } catch {}
+    common = await loadCommon();
     relearn();
   })().catch(e => { brainP = null; throw e; });
 }
@@ -450,9 +460,23 @@ function listL() {
   const row = (t, arr, e) => { const li = document.createElement('li'), s = document.createElement('span'), b = document.createElement('button'); s.textContent = t; b.textContent = '忘れる'; b.setAttribute('aria-label', t + 'を忘れる'); b.onclick = () => { arr.splice(arr.indexOf(e), 1); keepL(); if (Brain.ready()) relearn(); listL(); }; li.append(s, b); ul.append(li); };
   for (const e of L.pairs.slice().reverse()) row(`${e.a} → ${e.b}` + (e.mine ? `：${e.why}` : '（対戦相手から）'), L.pairs, e);
   for (const e of L.words.slice().reverse()) row(e.w + (e.mine ? `：${e.why}` : '（対戦相手から）'), L.words, e);
-  $('learnNone').hidden = !!(L.pairs.length + L.words.length); $('copyL').hidden = !$('learnNone').hidden;
+  $('learnNone').hidden = !!(L.pairs.length + L.words.length); $('copyL').hidden = $('bakeL').hidden = $('bakeNote').hidden = !$('learnNone').hidden; if (!REPO) $('bakeL').hidden = $('bakeNote').hidden = true;
+  const n = [...L.words, ...L.pairs].filter(e => !e.sent).length; $('bakeL').textContent = n ? `本体に組み込む（${n}件）` : 'もう一度送る';
 }
-$('learnBox').ontoggle = listL;
+$('learnBox').ontoggle = async () => { listL(); try { await loadBrain(); listL(); } catch {} };
+/* GitHubのIssueの下書きを開く。送信すると .github/workflows/learn.yml が確認して data/learned.json に書き足す */
+$('bakeL').onclick = () => {
+  let todo = [...L.words, ...L.pairs].filter(e => !e.sent); if (!todo.length) { todo = [...L.words, ...L.pairs]; todo.forEach(e => delete e.sent); }
+  const out = { words: [], pairs: [] }, body = () => 'このまま送信すると、確認してゲーム本体に組み込みます。\n\n```json\n' + JSON.stringify(out) + '\n```';
+  for (const e of todo) {
+    const k = e.w ? 'words' : 'pairs'; out[k].push(e.w ? { w: e.w, why: e.why } : { a: e.a, b: e.b, why: e.why });
+    if (encodeURIComponent(body()).length > 6000) { out[k].pop(); break; }
+    e.sent = 1;
+  }
+  keepL(); listL();
+  const a = document.createElement('a'); a.target = '_blank'; a.rel = 'noopener';
+  a.href = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('覚えたこと')}&body=${encodeURIComponent(body())}`; a.click();
+};
 $('copyL').onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify({ pairs: L.pairs.map(({ a, b, why }) => ({ a, b, why })), words: L.words.map(({ w, why }) => ({ w, why })) })); $('copyL').textContent = 'コピーしたよ'; } catch { $('copyL').textContent = 'コピーできなかったよ'; } };
 
 const roomCode = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
